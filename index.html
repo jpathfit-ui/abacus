@@ -298,6 +298,7 @@ table.gov-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9
         <div class="card-head">
           Sessions <span id="session-count-badge" style="background:var(--p-muted);color:var(--p-dark);padding:2px 8px;border-radius:20px;font-size:10px;">0</span>
           <div style="display:flex;gap:6px">
+            <button class="btn btn-sm btn-ghost" onclick="pushSessions()" style="padding:4px 8px;font-size:10px;width:auto;border-radius:6px;color:var(--text-s)">Send to Sheet</button>
             <button class="btn btn-sm btn-ghost" onclick="clearDuplicates()" style="padding:4px 8px;font-size:10px;width:auto;border-radius:6px;color:var(--text-s)">Remove Duplicates</button>
             <button class="btn btn-sm btn-danger-ghost" onclick="clearSessionsOnly()" style="padding:4px 10px;font-size:11px;width:auto;border-radius:6px">Clear</button>
           </div>
@@ -373,7 +374,10 @@ table.gov-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9
         <div class="card-head">Google Sheets</div>
         <div class="card-body">
           <div class="field"><label>Apps Script URL</label><input type="url" id="s-sheets-url" placeholder="https://script.google.com/macros/s/..." oninput="saveSettings()"></div>
-          <button class="btn btn-secondary btn-sm" style="width:auto;padding:8px 16px" onclick="testConnection()">Test connection</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-secondary btn-sm" style="width:auto;padding:8px 16px" onclick="testConnection()">Test connection</button>
+            <button class="btn btn-secondary btn-sm" style="width:auto;padding:8px 16px" onclick="pushSessions()">Send all sessions</button>
+          </div>
           <div id="conn-result" style="font-size:12px;margin-top:8px;color:var(--text-s)"></div>
         </div>
       </div>
@@ -2047,6 +2051,28 @@ async function syncPending(){
   for(const e of pending){const s=await syncEntry(e);if(s)ok++;}
   showToast(`${ok}/${pending.length} synced ✓`,ok===pending.length?'success':'');
   renderInvoiceLog();
+}
+async function pushSessions(){
+  const url=v('s-sheets-url')||state.settings.sheetsUrl;
+  if(!url||url===SHEETS_URL_PLACEHOLDER){showToast('Add your Sheets URL in Settings first.','error',3500);return;}
+  const rows=[];
+  state.services.forEach(function(svc){
+    (state.sessions[svc.id]||[]).forEach(function(s){
+      const rate=Number(s.rate)||0, hours=Number(s.hrs)||0;
+      rows.push({id:String(s.id),workplace:svc.name,date:s.date||'',service:s.service||'',status:s.status||'',
+        rate:rate,hours:hours,amount:Math.round(rate*hours*100)/100,invoiced:s.invoiced?'Yes':'No',invoiceNum:s.invoiceNum?String(s.invoiceNum):''});
+    });
+  });
+  if(!rows.length){showToast('No sessions to send.');return;}
+  rows.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
+  showToast('Sending '+rows.length+' session'+(rows.length===1?'':'s')+'…');
+  try{
+    for(let i=0;i<rows.length;i+=100){
+      await fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({type:'sessions',sessions:rows.slice(i,i+100)})});
+    }
+    showToast('Sent '+rows.length+'. Check the Sessions tab in your Sheet.','success',4000);
+  }catch(e){showToast('Could not reach your Sheet. Check the connection.','error',3500);console.error(e);}
 }
 async function testConnection(){
   const url=v('s-sheets-url');const res=document.getElementById('conn-result');
