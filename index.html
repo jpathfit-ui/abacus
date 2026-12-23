@@ -404,6 +404,13 @@ table.gov-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9
           <div class="field"><label>Phone</label><input type="text" id="s-phone" oninput="saveSettings()"></div>
         </div>
       </div>
+      <div class="card">
+        <div class="card-head">Time Zone</div>
+        <div class="card-body">
+          <div class="field"><select id="s-timezone" aria-label="Time zone" onchange="saveTimeZone()"></select></div>
+          <p style="font-size:11px;color:var(--text-s);line-height:1.5">Sets today's date on new sessions and invoices. Today is <strong id="s-timezone-today"></strong>.</p>
+        </div>
+      </div>
       <div class="card" id="par-config-card">
         <div class="card-head">PAR Configuration</div>
         <div class="card-body">
@@ -875,6 +882,7 @@ document.addEventListener('DOMContentLoaded', () => {
   updateSyncStatus();
   updateTemplateBadge();
   document.getElementById('inv-date-input').value = todayStr();
+  lastToday=todayStr();
   autoInvoiceNum();
   ['bulk-start','bulk-end','bulk-day','bulk-freq','bulk-par-cat'].forEach(id => {
     const el = document.getElementById(id);
@@ -883,7 +891,53 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ── Helpers ───────────────────────────────────────────────
-function todayStr(){ return new Date().toISOString().split('T')[0]; }
+function ymd(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+// Today's date in the time zone chosen in Settings, or the device's own if none is chosen.
+function todayStr(){
+  const now=new Date(), tz=state.settings&&state.settings.timeZone;
+  if(tz){
+    try{
+      const o={};
+      new Intl.DateTimeFormat('en-US',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).forEach(function(x){o[x.type]=x.value;});
+      return o.year+'-'+o.month+'-'+o.day;
+    }catch(e){}
+  }
+  return ymd(now);
+}
+// Moves the default dates on when "today" changes (new time zone, or the app was left open overnight).
+// A date the person picked themselves is left alone.
+let lastToday='';
+function refreshToday(){
+  const t=todayStr(), was=lastToday;
+  if(t===was) return;
+  lastToday=t;
+  if(!was) return;
+  ['inv-date-input','qa-date'].forEach(function(id){const el=document.getElementById(id); if(el&&el.value===was) el.value=t;});
+  if(regenSavedDate===was) regenSavedDate=t;
+  renderReports();
+}
+const COMMON_ZONES=[['America/St_Johns','Newfoundland (St. John\'s)'],['America/Halifax','Atlantic (Halifax)'],['America/Toronto','Eastern (Toronto, New York)'],['America/Winnipeg','Central (Winnipeg, Chicago)'],['America/Regina','Saskatchewan (Regina)'],['America/Edmonton','Mountain (Edmonton, Denver)'],['America/Vancouver','Pacific (Vancouver)'],['America/Los_Angeles','Pacific (Los Angeles)'],['America/Phoenix','Arizona (Phoenix)'],['America/Anchorage','Alaska (Anchorage)'],['Pacific/Honolulu','Hawaii (Honolulu)']];
+function renderTimeZones(){
+  const sel=document.getElementById('s-timezone'); if(!sel) return;
+  const cur=(state.settings&&state.settings.timeZone)||'', nice=function(z){return z.replace(/_/g,' ').replace(/\//g,' / ');};
+  let dev=''; try{dev=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){}
+  let all=[]; try{all=Intl.supportedValuesOf('timeZone');}catch(e){}
+  const common=COMMON_ZONES.map(function(z){return z[0];});
+  if(cur&&common.indexOf(cur)<0&&all.indexOf(cur)<0) all=all.concat(cur);
+  const opt=function(v,l){return '<option value="'+govEsc(v)+'"'+(v===cur?' selected':'')+'>'+govEsc(l)+'</option>';};
+  const rest=all.filter(function(z){return common.indexOf(z)<0;});
+  sel.innerHTML=opt('','Same as this device'+(dev?' ('+nice(dev)+')':''))
+    +'<optgroup label="Canada and United States">'+COMMON_ZONES.map(function(z){return opt(z[0],z[1]);}).join('')+'</optgroup>'
+    +(rest.length?'<optgroup label="All Time Zones">'+rest.map(function(z){return opt(z,nice(z));}).join('')+'</optgroup>':'');
+  document.getElementById('s-timezone-today').textContent=fmtDate(todayStr());
+}
+function saveTimeZone(){
+  state.settings.timeZone=v('s-timezone');
+  if(!saveState()) return;
+  refreshToday(); renderTimeZones();
+  showToast('Time zone saved ✓','success');
+}
+document.addEventListener('visibilitychange',function(){ if(!document.hidden){refreshToday();renderTimeZones();} });
 function uid(){ return 'svc_'+Date.now()+'_'+Math.floor(Math.random()*9999); }
 function fmtDate(str){
   if(!str) return '—';
@@ -1301,7 +1355,7 @@ function updateSess(id,field,val){
 
 // ── Summary ───────────────────────────────────────────────
 function updateSummary(){
-  const sessions=activeSessions();
+  const sessions=activeSessions().filter(s=>!s.invoiced); // Only what is still to be invoiced
   const total=sessions.reduce((a,s)=>a+(s.hrs||0)*(s.rate||0),0);
   const hours=sessions.reduce((a,s)=>a+(s.hrs||0),0);
   const period=calcPeriod(sessions);
@@ -1340,8 +1394,8 @@ function setBulkMode(mode){
 function openBulkAdd(){
   const today=todayStr();
   document.getElementById('bulk-start').value=today;
-  const end=new Date(); end.setDate(end.getDate()+42);
-  document.getElementById('bulk-end').value=end.toISOString().split('T')[0];
+  const end=new Date(today+'T12:00:00'); end.setDate(end.getDate()+42);
+  document.getElementById('bulk-end').value=ymd(end);
   const gov=isGov();
   document.getElementById('bulk-par-cat-wrap').style.display=gov?'block':'none';
   document.getElementById('bulk-tr-svc-wrap').style.display=gov?'none':'block';
@@ -1393,7 +1447,7 @@ function autoFillBulkEndDate(){
   let d=new Date(start+'T12:00:00');
   while(d.getDay()!==day) d.setDate(d.getDate()+1);
   d.setDate(d.getDate()+(base-1)*freq*7);
-  document.getElementById('bulk-end').value=d.toISOString().split('T')[0];
+  document.getElementById('bulk-end').value=ymd(d);
 }
 
 function onBulkStartChange(){
@@ -1416,7 +1470,7 @@ function getBulkDates(){
   if(bulkMode==='count'){
     const count=parseInt(v('bulk-count'))||1;
     for(let i=0;i<count;i++){
-      dates.push(d.toISOString().split('T')[0]);
+      dates.push(ymd(d));
       d.setDate(d.getDate()+freq*7);
     }
   } else {
@@ -1424,7 +1478,7 @@ function getBulkDates(){
     if(!endStr) return [];
     const endD=new Date(endStr+'T12:00:00');
     while(d<=endD){
-      dates.push(d.toISOString().split('T')[0]);
+      dates.push(ymd(d));
       d.setDate(d.getDate()+freq*7);
     }
   }
@@ -2018,11 +2072,11 @@ async function generateInvoice(targetYM, invNum, explicitSessions, regenIdx){
 
     const logEntry={num:invNum,sessionIds:sessions.map(s=>s.id),invoiceDate:v('inv-date-input'),serviceId:state.activeServiceId,serviceName:svc.name||'',
       client:svc.templateType==='government'?(svc.payee||''):svc.templateType==='custom'?(svc.name||''):(svc.client||''),
-      period:period.label,dateGenerated:new Date().toLocaleDateString('en-CA'),
+      period:period.label,dateGenerated:todayStr(),
       sessions:sessions.length,hours:hours.toFixed(1),total:total.toFixed(2),
       templateType:svc.templateType,contract:svc.contract||'',synced:false,timestamp:Date.now()};
     state.invoiceLog.unshift(logEntry);
-    saveState(); renderInvoiceLog(); renderReports(); renderSessions();
+    saveState(); renderInvoiceLog(); renderReports(); renderSessions(); updateSummary();
 
     const url=v('s-sheets-url')||state.settings.sheetsUrl;
     if(url&&url!==SHEETS_URL_PLACEHOLDER) syncEntry(logEntry);
@@ -2104,9 +2158,10 @@ function updateSyncStatus(){
 function renderReports(){
   const filter=v('rep-service-filter');
   const log=filter==='all'?state.invoiceLog:state.invoiceLog.filter(i=>i.serviceId===filter);
-  const now=new Date();
-  const thisMonthStr=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
-  const ytd=log.reduce((a,i)=>a+parseFloat(i.total||0),0);
+  const thisMonthStr=todayStr().slice(0,7);
+  // YTD runs from invoice 001 of each workplace's current contract, the same set the invoice numbers count.
+  const ytd=state.services.filter(s=>filter==='all'||s.id===filter)
+    .reduce((a,s)=>a+svcLog(s.id).reduce((b,i)=>b+parseFloat(i.total||0),0),0);
   const month=log.filter(i=>i.dateGenerated&&i.dateGenerated.startsWith(thisMonthStr)).reduce((a,i)=>a+parseFloat(i.total||0),0);
   document.getElementById('rep-ytd').textContent='$'+ytd.toFixed(0);
   document.getElementById('rep-count').textContent=log.length;
@@ -2289,7 +2344,7 @@ async function saveWorkplace(){
       if(!restart) state.invoiceLog.forEach(function(i){if(i.serviceId===svc.id&&(i.contract||'')===oldC) i.contract=newC;});
     }
     if(!saveState())return;
-    rebuildServiceDropdowns();renderServicesList();refreshSettingsCards();renderQuickAdd();autoInvoiceNum();updateSyncStatus();
+    rebuildServiceDropdowns();renderServicesList();refreshSettingsCards();renderQuickAdd();autoInvoiceNum();updateSyncStatus();renderReports();
     closeModal('modal-workplace');
     showToast(name+' updated ✓','success');
     return;
@@ -2622,6 +2677,7 @@ function applyGlobalSettings(){
   document.getElementById('s-phone').value=s.phone||'';
   document.getElementById('s-sheets-url').value=s.sheetsUrl||'';
   document.getElementById('s-par11-base').value=s.par11Base||6;
+  renderTimeZones();
 }
 function saveSettings(){
   state.settings.name=v('s-name');
@@ -2728,7 +2784,7 @@ function clearInvoiceLogOnly(){
     if(!ok)return;
     state.invoiceLog=state.invoiceLog.filter(i=>i.serviceId!==state.activeServiceId);
     (state.sessions[state.activeServiceId]||[]).forEach(s=>{s.invoiced=false;delete s.invoiceNum;});
-    saveState(); renderInvoiceLog(); renderReports(); renderSessions();
+    saveState(); renderInvoiceLog(); renderReports(); renderSessions(); updateSummary();
     showToast('Invoice log cleared.','');
   });
 }
