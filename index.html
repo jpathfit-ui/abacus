@@ -88,7 +88,7 @@ html,body{height:100%;overflow:hidden;font-family:'Inter',sans-serif;background:
 .month-group-left{display:flex;align-items:center;gap:8px}
 .month-group-title{font-size:14px;font-weight:700;letter-spacing:-.01em}
 .month-group-meta{font-size:11px;opacity:.8;margin-top:1px}
-.month-group-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.month-group-right{display:flex;align-items:center;gap:28px;flex-shrink:0}
 .month-total{font-size:15px;font-weight:700}
 .month-chevron{font-size:12px;transition:transform .2s;display:inline-block}
 .month-chevron.open{transform:rotate(180deg)}
@@ -1127,13 +1127,15 @@ function catChipClass(cat){return {group:'chip-group','11':'chip-11',mcis:'chip-
 function catLabel(cat){return {group:'PAR Group','11':'1:1 Regular','mcis':'1:1 MCIS','meeting':'PAR Team Meeting','tr':'TR Session',custom:'Session'}[cat]||cat||'';}
 
 // Track which month groups are expanded
-const expandedMonths = new Set();
+// Which months are open, remembered per workplace while the app is running.
+const expandedByService = {};
 
 function renderSessions(){
   const sessions=activeSessions();
   const list=document.getElementById('sessions-list');
   document.getElementById('session-count-badge').textContent=sessions.length;
   if(!sessions.length){
+    delete expandedByService[state.activeServiceId];
     list.innerHTML='<div style="text-align:center;padding:20px;color:var(--text-s);font-size:13px;">No sessions yet.</div>';
     return;
   }
@@ -1147,11 +1149,13 @@ function renderSessions(){
   });
   const sortedMonths=Object.keys(groups).sort();
 
-  // Auto-expand first uninvoiced month if nothing expanded yet
-  if(expandedMonths.size===0){
-    const firstUninvoiced=sortedMonths.find(ym=>groups[ym].some(s=>!s.invoiced));
-    if(firstUninvoiced) expandedMonths.add(firstUninvoiced);
-    else if(sortedMonths.length) expandedMonths.add(sortedMonths[0]);
+  // Open one month the first time a workplace is shown. After that, only taps
+  // change what is open, so every month can be closed.
+  const sid=state.activeServiceId;
+  let expandedMonths=expandedByService[sid];
+  if(!expandedMonths){
+    expandedMonths=expandedByService[sid]=new Set();
+    expandedMonths.add(sortedMonths.find(ym=>groups[ym].some(s=>!s.invoiced))||sortedMonths[0]);
   }
 
   list.innerHTML=sortedMonths.map(ym=>{
@@ -1235,6 +1239,7 @@ function renderSessions(){
 }
 
 function toggleMonthGroup(ym){
+  const expandedMonths=expandedByService[state.activeServiceId]||(expandedByService[state.activeServiceId]=new Set());
   if(expandedMonths.has(ym)) expandedMonths.delete(ym);
   else expandedMonths.add(ym);
   renderSessions();
