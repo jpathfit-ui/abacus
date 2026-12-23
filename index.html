@@ -1365,7 +1365,9 @@ function onBulkParCatChange(){
   if(initialsWrap) initialsWrap.style.display=needs11?'block':'none';
   const hrsInput=document.getElementById('bulk-hrs');
   const defRule=parCatDefaultRule(cat);
-  hrsInput.value=defRule?defRule.hours:3;
+  // Outside PAR, bulk sessions are saved with the workplace's first scenario, so show those hours.
+  const st0=isGov()?null:svcStatuses()[0];
+  hrsInput.value=st0?hoursFromRuleId(st0.ruleId):(defRule?defRule.hours:(isGov()?3:(activeSvc()?.hrs||1)));
   // Auto-fill count with PAR 1:1 base when in count mode + 1:1 category
   if(bulkMode==='count'&&needs11){
     document.getElementById('bulk-count').value=state.settings.par11Base||6;
